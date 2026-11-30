@@ -10,8 +10,8 @@ report sit on top.
 
 **Paper trading only.** No wallet, no keys, no exchange accounts, no orders. It only reads public prices.
 
-Live instance (Circle's Arc mainnet): https://benjiprojects1404-services.pages.dev/riptide/ ·
-weekly report: https://benjiprojects1404-services.pages.dev/riptide/weekly/
+Live instance (Circle's Arc mainnet): https://chordotc.com/riptide/ ·
+weekly report: https://chordotc.com/riptide/weekly/
 
 The config shipped here is that live Arc setup, so it works as soon as it's deployed. Change `worker/src/config.js`
 to point it at another chain.
