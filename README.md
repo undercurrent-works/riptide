@@ -133,7 +133,7 @@ Not financial advice. Nothing here trades or signs anything.
 
 ## Need it set up or extended?
 
-Riptide is built by [Undercurrent Works](https://benjiprojects1404-services.pages.dev/): smart contracts, dApps and
+Riptide is built by [Undercurrent Works](https://undercurrent-works.pages.dev/): smart contracts, dApps and
 on-chain monitoring. Telegram: [@undercurrentworks](https://t.me/undercurrentworks).
 
 ## Licence
