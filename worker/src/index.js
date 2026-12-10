@@ -14,6 +14,7 @@
 
 import { ensureSchema, checkPools, pausedPairs, WATCH, PAUSE_MIN, PRICE_DROP, LIQ_DROP } from "./rug.js";
 import { ensureFazeSchema, scanFaze, graduatedWatch } from "./faze.js";
+import { postAlerts } from "./alerts.js";
 import { CHAIN, NATIVE, USDC, USDC_DEC, QUOTER, QUOTER_V4, SIZES, GAS_UNITS, COINBASE_FEE, RETENTION_DAYS, PAIRS, VENUE_PAIRS, FAZE } from "./config.js";
 
 export { PAIRS, VENUE_PAIRS };
@@ -388,9 +389,14 @@ export default {
       for (const r of rows) { const p = paused.get(r.pair); if (p) { r.alert = "paused: " + p.kind; r.would_trade = 0; } else r.alert = null; }
       for (const r of rows) if (WATCH_ONLY.has(r.pair)) { r.would_trade = 0; r.alert = r.alert || "watch only"; }
       await store(env, rows);
+      // Alert channel (Telegram, with a ready-made X post to send by hand). Never blocks or breaks the run.
+      const tokens = Object.fromEntries(PAIRS.concat(VENUE_PAIRS).map(p => [p.id, p.token]));
+      const posted = await postAlerts(env, ts, rows, events.filter(e => !e.w.noAlarm), tokens, { chainName: CHAIN.name })
+        .catch(e => { console.log("alerts failed: " + (e.message || e)); return []; });
       const errs = [...new Set(rows.map(r => r.error).filter(Boolean))];
       console.log(`riptide: saved ${rows.length} rows` + (errs.length ? `; issues: ${errs.join(" | ")}` : "; all sources ok")
         + (faze.length ? `; faze: ${faze.map(e => `${e.kind} ${e.symbol || e.token}`).join(", ")}` : "")
+        + (posted.length ? `; posted: ${posted.join(", ")}` : "")
         + (events.length ? `; ALARM: ${events.map(e => `${e.w.pair} ${e.w.pool} ${e.kind} ${(e.change * 100).toFixed(0)}%`).join(", ")}` : ""));
       // Keep RETENTION_DAYS. Once an hour is plenty for this.
       if (new Date().getUTCMinutes() !== 7) return;
