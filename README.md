@@ -23,6 +23,7 @@ worker/                Cloudflare Worker (cron every 5 minutes + JSON API)
   src/config.js        everything chain-specific: chain, RPC, Uniswap contracts, pairs, watch list
   src/index.js         sampling, cost maths, storage, API
   src/rug.js           rug alarm (price drop / liquidity pulled, pair paused)
+  src/alerts.js        optional Telegram alert channel with ready-to-post X drafts
   src/faze.js          Faze launchpad watch (Arc only; off when config sets FAZE to null)
   scripts/check-pool.js  checks a Uniswap v4 pool before you add it
   schema.sql, wrangler.toml
@@ -106,6 +107,29 @@ RPC=https://... STATE_VIEW=0x... USDC=0x... node scripts/check-pool.js <token ad
 It prints the token, the pool's liquidity and the price for each possible quote currency, so you can see which is right.
 
 The database keeps its original column names (`arc_buy`, `arc_sell`) whatever the chain; they mean "price on the chain".
+
+## Alert channel (optional, Telegram)
+
+Riptide can post notable moments to a Telegram channel:
+
+- a rug alarm (sudden price drop, liquidity pulled, pool emptied)
+- a sudden price gap: at $1,000 the price moves 3% or more away from its reference (exchange or another pool)
+- thin liquidity: a $1,000 buy pays 5% or more per token than a $10 buy
+
+Gap and thin-liquidity alerts fire only when a pair crosses the line, at most once every 6 hours per pair, so a pool
+that is always thin doesn't post every 5 minutes. At most 3 posts per run. Each post has buttons: the dashboard, a
+**Post on X** button with the post pre-filled (you review and send it yourself; nothing is posted to X automatically),
+and, only when Chord OTC has an open fillable offer in that token, the offer.
+
+To turn it on, create a bot with @BotFather, add it to your channel as an admin that can post, then from `worker/`:
+
+```bash
+npx wrangler secret put TELEGRAM_BOT_TOKEN   # paste the bot token
+npx wrangler secret put TELEGRAM_CHAT_ID     # e.g. @your_channel
+npx wrangler deploy
+```
+
+Without those two secrets the alert step does nothing. Thresholds are at the top of `src/alerts.js`.
 
 ## API
 
