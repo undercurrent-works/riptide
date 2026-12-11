@@ -240,7 +240,7 @@ async function loadLatest() {
     const best = Math.max(r.gross_a ?? -1, r.gross_b ?? -1);
     return `<tr><td>${esc(r.pair)}</td><td class="n">$${r.size.toLocaleString("en-GB")}</td><td class="n">${price(r.arc_buy)}</td><td class="n">${price(r.arc_sell)}</td>
       <td class="n">${price(r.cex_bid)} / ${price(r.cex_ask)}</td><td>${esc(SRC[r.ref_src] || (r.ref_src || "–").replace(new RegExp("^" + CHAIN_NAME.toLowerCase() + " "), CHAIN_NAME + " "))}</td><td class="n">${pct(best)}</td><td class="n">${sPct(r.net_best)}</td>
-      <td>${r.alert === "watch only" ? '<span class="no">Watch only</span>' : r.alert ? '<span class="warn">Paused: possible rug</span>' : r.would_trade ? '<span class="yes">Yes</span>' : '<span class="no">No</span>'}</td></tr>`;
+      <td>${r.alert === "watch only" ? '<span class="no">Watch only</span>' : (r.gross_a !== null && r.gross_b !== null && Math.max(r.gross_a, r.gross_b) < -0.5) ? '<span class="no" title="Both directions are more than 50% off the reference price: the pool has almost no liquidity, so these figures are not meaningful.">No usable liquidity</span>' : r.alert ? '<span class="warn">Paused: possible rug</span>' : r.would_trade ? '<span class="yes">Yes</span>' : '<span class="no">No</span>'}</td></tr>`;
   }).join("");
   return rows[0].ts;
 }
