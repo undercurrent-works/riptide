@@ -14,6 +14,17 @@ test("readings skip watch-only and paused rows", () => {
   assert.equal(readings([row("FAZE", 1000, { alert: "watch only", gross_a: 0.5 })]).length, 0);
 });
 
+test("readings leave out empty pools (a $10 trade already >50% off both ways)", () => {
+  const rows = [row("WETH", 10, { arc_buy: 10747, gross_a: -0.86, gross_b: -0.98 }), row("WETH", 1000, { arc_buy: 1074733, gross_a: -0.998, gross_b: -0.9998 })];
+  assert.equal(readings(rows).length, 0);
+});
+
+test("compose: an impact of 100%+ is described, not printed as 9900%", () => {
+  const m = compose({ kind: "thin", pair: "WETH", value: 99 }, null);
+  assert.doesNotMatch(m.text + m.x, /9900/);
+  assert.match(m.text, /more than double/);
+});
+
 test("crossings: alert only when a pair crosses the line, and not within the cooldown", () => {
   const list = [{ pair: "ARGUS", gap: 0.05, impact: 0.01 }];
   let c = crossings(list, {}, {}, 1000);

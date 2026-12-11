@@ -34,10 +34,13 @@ export function readings(rows, chainName = "Arc") {
       if (r.arc_buy && o.buy1000 === undefined) o.buy1000 = r.arc_buy;
     }
     if (r.size === 10 && r.arc_buy && o.buy10 === undefined) o.buy10 = r.arc_buy;
+    // An empty pool: even a $10 trade is more than 50% off the reference both ways. Nothing to alert on there
+    // (every reading is extreme), so the pair is left out until someone adds liquidity.
+    if (r.size === 10 && r.gross_a !== null && r.gross_b !== null && Math.max(r.gross_a, r.gross_b) < -0.5) o.dead = true;
     out.set(r.pair, o);
   }
   for (const o of out.values()) if (o.buy10 && o.buy1000) o.impact = o.buy1000 / o.buy10 - 1;
-  return [...out.values()];
+  return [...out.values()].filter(o => !o.dead);
 }
 
 // Which gap/thin alerts to raise, given last run's states. Returns { alerts, states } (states to save).
@@ -68,8 +71,11 @@ export function compose(a, offer) {
     x = `🌊 ${sym} on Arc: a ${pct(a.value)} price gap ${where} for a $1,000 trade right now.`;
   } else if (a.kind === "thin") {
     head = `💧 Thin liquidity: ${sym} on Arc`;
-    line = `A $1,000 buy of ${sym} on Arc pays ${pct(a.value)} more per token than a $10 buy.`;
-    x = `💧 ${sym} on Arc: a $1,000 buy moves the price ${pct(a.value)} right now.`;
+    const big = a.value >= 1; // 100%+: the pool can barely take $1,000
+    line = big ? `A $1,000 buy of ${sym} on Arc would cost more than double the price of a $10 buy: the pool can barely take it.`
+      : `A $1,000 buy of ${sym} on Arc pays ${pct(a.value)} more per token than a $10 buy.`;
+    x = big ? `💧 ${sym} on Arc: liquidity is so thin a $1,000 buy would more than double the price right now.`
+      : `💧 ${sym} on Arc: a $1,000 buy moves the price ${pct(a.value)} right now.`;
   } else {
     const what = a.kind === "pool_empty" ? "the pool was emptied" : a.kind === "liquidity_drop" ? `liquidity fell ${pct(a.value, 0)}` : `the price fell ${pct(a.value, 0)}`;
     head = `🚨 ${sym} on Arc: ${what}`;
