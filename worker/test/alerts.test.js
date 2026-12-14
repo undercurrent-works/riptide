@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readings, crossings, compose, chordOffer, postAlerts, COOLDOWN } from "../src/alerts.js";
+import { readings, crossings, compose, chordOffer, postAlerts, COOLDOWN, digestLines, composeDigest, localClock } from "../src/alerts.js";
 
 const row = (pair, size, o = {}) => ({ pair, size, error: null, alert: null, ref_src: "binance", gross_a: 0, gross_b: 0, arc_buy: 1, ...o });
 
@@ -72,4 +72,52 @@ test("postAlerts: off without Telegram secrets; sends and saves state with them"
   assert.match(sentBodies[0].text, /Price gap: WETH on Arc/);
   assert.ok(saved.some(s => s.v[0] === "alertst:WETH:gap" && s.v[1] === "1"));
   assert.ok(saved.some(s => s.v[0] === "alertts:WETH:gap" && s.v[1] === "5000"));
+});
+
+// Rows like the live sample on 14 Dec 2026: calm pools, an empty WETH pool, FAZE watch-only.
+const calm = [
+  row("cirBTC", 10, { arc_buy: 100, gross_a: -0.0003, gross_b: 0.0006 }), row("cirBTC", 1000, { arc_buy: 100.05, gross_a: -0.0009, gross_b: 0.0005 }),
+  row("EURC", 10, { ref_src: "coinbase", arc_buy: 1, gross_a: -0.001, gross_b: -0.0004 }), row("EURC", 1000, { ref_src: "coinbase", arc_buy: 1.002, gross_a: -0.009, gross_b: -0.718 }),
+  row("ARGUS", 10, { ref_src: "arc-v3", arc_buy: 1, gross_a: -0.02, gross_b: -0.022 }), row("ARGUS", 1000, { ref_src: "arc-v3", arc_buy: 1.033, gross_a: -0.053, gross_b: -0.055 }),
+  row("WETH", 10, { gross_a: -0.87, gross_b: -0.98 }), row("WETH", 1000, { gross_a: -0.999, gross_b: -0.9998 }),
+  row("FAZE", 1000, { alert: "watch only", gross_a: 0.5 }),
+];
+
+test("digestLines: one plain line per pair; empty pools named; watch-only left out", () => {
+  const lines = digestLines(calm);
+  assert.equal(lines.length, 4);
+  assert.match(lines[0], /cirBTC: 0\.05% vs Binance, under the 3% alert line/);
+  assert.match(lines[1], /EURC: in line with Coinbase/);
+  assert.match(lines[2], /ARGUS: in line with its other Arc pool; a \$1,000 buy moves the price 3\.3%/);
+  assert.match(lines[3], /WETH: no usable liquidity/);
+  assert.ok(!lines.some(l => /FAZE/.test(l)));
+});
+
+test("composeDigest: date, lines, and how many alerts went out", () => {
+  const d = composeDigest(calm, "2026-12-14", 0);
+  assert.match(d.text, /Riptide daily: Arc pools, 14 Dec/);
+  assert.match(d.text, /No alerts in the last 24 hours/);
+  assert.match(composeDigest(calm, "2026-12-14", 2).text, /2 alerts in the last 24 hours/);
+  assert.equal(d.markup.inline_keyboard[0][0].text, "📈 Riptide");
+});
+
+test("localClock: Bangkok time", () => {
+  assert.deepEqual(localClock(Date.UTC(2026, 11, 14, 2, 5) / 1000), { day: "2026-12-14", hour: 9 });
+  assert.deepEqual(localClock(Date.UTC(2026, 11, 13, 20, 0) / 1000), { day: "2026-12-14", hour: 3 });
+});
+
+test("postAlerts: the digest goes out once a day, at or after 09:00, and resets the alert count", async () => {
+  const meta = new Map([["alertdg:n", "2"]]), sent = [];
+  const DB = { prepare: () => ({ all: async () => ({ results: [...meta].map(([k, v]) => ({ k, v })) }), bind: (k, v) => ({ k, v }) }),
+    batch: async s => s.forEach(x => meta.set(x.k, x.v)) };
+  const fetchImpl = async (url, init) => { if (url.includes("telegram")) { sent.push(JSON.parse(init.body).text); return { ok: true }; } return { ok: false }; };
+  const env = { TELEGRAM_BOT_TOKEN: "t", TELEGRAM_CHAT_ID: "@c", DB };
+  const at = (d, h, m) => Date.UTC(2026, 11, d, h - 7, m) / 1000;
+  assert.deepEqual(await postAlerts(env, at(14, 8, 55), calm, [], {}, { fetchImpl }), []);          // 08:55: too early
+  assert.deepEqual(await postAlerts(env, at(14, 9, 0), calm, [], {}, { fetchImpl }), ["daily digest"]);
+  assert.match(sent[0], /2 alerts in the last 24 hours/);
+  assert.equal(meta.get("alertdg:n"), "0"); assert.equal(meta.get("alertdg:day"), "2026-12-14");
+  assert.deepEqual(await postAlerts(env, at(14, 9, 5), calm, [], {}, { fetchImpl }), []);           // same day: once only
+  assert.deepEqual(await postAlerts(env, at(15, 9, 0), calm, [], {}, { fetchImpl }), ["daily digest"]);
+  assert.match(sent[1], /No alerts in the last 24 hours/);
 });

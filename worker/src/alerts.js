@@ -12,6 +12,9 @@ export const GAP = 0.03;
 export const THIN = 0.05;
 export const COOLDOWN = 6 * 3600;
 export const MAX_PER_RUN = 3;
+// Daily digest: one summary post a day so the channel shows it's alive even when nothing crosses a line.
+export const DIGEST_HOUR = 9;      // local hour it goes out (first run at or after it)
+export const DIGEST_TZ = 7;        // hours ahead of UTC (Asia/Bangkok)
 export const DASHBOARD = "https://chordotc.com/riptide/";
 export const CHORD_MCP = "https://mcp.chordotc.com/mcp";
 
@@ -55,6 +58,42 @@ export function crossings(list, prev, lastSent, now) {
     }
   }
   return { alerts, states };
+}
+
+// The local date (YYYY-MM-DD) and hour for a unix time, in the digest's time zone.
+export function localClock(ts, tz = DIGEST_TZ) {
+  const d = new Date((ts + tz * 3600) * 1000);
+  return { day: d.toISOString().slice(0, 10), hour: d.getUTCHours() };
+}
+
+const refName = r => { const s = String(r || "").replace(/-mirror$/, ""); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+// One line per pair from this run's rows. Watch-only and paused pairs are left out; empty pools are named as such.
+export function digestLines(rows, chainName = "Arc") {
+  const live = readings(rows, chainName), seen = new Set(live.map(o => o.pair)), lines = [];
+  for (const o of live) {
+    if (o.gap === undefined) continue;
+    const where = o.vsPools ? "its other Arc pool" : refName(o.ref);
+    let l = o.gap <= 0 ? `✅ ${o.pair}: in line with ${where}`
+      : o.gap < GAP ? `〰️ ${o.pair}: ${pct(o.gap, o.gap < 0.01 ? 2 : 1)} vs ${where}, under the ${pct(GAP, 0)} alert line`
+      : `🌊 ${o.pair}: ${pct(o.gap)} price gap vs ${where}`;
+    if (o.impact >= THIN) l += `; 💧 thin: a $1,000 buy costs ${pct(o.impact)} more than a $10 buy`;
+    else if (o.impact >= 0.01) l += `; a $1,000 buy moves the price ${pct(o.impact)}`;
+    lines.push(l);
+  }
+  const empty = new Set();
+  for (const r of rows) if (!r.error && !r.alert && !seen.has(r.pair)) empty.add(r.pair);
+  for (const p of empty) lines.push(`▫️ ${p}: no usable liquidity`);
+  return lines;
+}
+
+export function composeDigest(rows, day, sentCount, chainName = "Arc") {
+  const date = new Date(day + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  const lines = digestLines(rows, chainName);
+  const tail = sentCount === 0 ? "No alerts in the last 24 hours." : `${sentCount} alert${sentCount === 1 ? "" : "s"} in the last 24 hours.`;
+  const text = `<b>🌊 Riptide daily: ${esc(chainName)} pools, ${esc(date)}</b>\n` + lines.map(esc).join("\n")
+    + `\n\n${tail} Riptide checks every 5 minutes and posts here when a price gap, thin liquidity or a rug shows up.`;
+  return { text, markup: { inline_keyboard: [[{ text: "📈 Riptide", url: DASHBOARD }]] } };
 }
 
 // Rug events (rug.js) become alerts too; they're already sudden by definition.
@@ -112,10 +151,16 @@ export async function postAlerts(env, ts, rows, events, tokens, { chainName = "A
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return [];
   const meta = await env.DB.prepare(`SELECT k, v FROM meta WHERE k LIKE 'alert%'`).all();
   const prev = {}, lastSent = {};
+  let digestDay = "", digestCount = 0;
   for (const m of meta.results || []) {
     if (m.k.startsWith("alertst:")) prev[m.k.slice(8)] = m.v;
     else if (m.k.startsWith("alertts:")) lastSent[m.k.slice(8)] = Number(m.v);
+    else if (m.k === "alertdg:day") digestDay = m.v;
+    else if (m.k === "alertdg:n") digestCount = Number(m.v) || 0;
   }
+  const tg = (text, markup) => fetchImpl(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: markup }) })
+    .catch(e => ({ ok: false, status: String(e.message || e) }));
   const { alerts, states } = crossings(readings(rows, chainName), prev, lastSent, ts);
   const queue = fromEvents(events).concat(alerts);
   const all = queue.slice(0, MAX_PER_RUN);
@@ -127,16 +172,24 @@ export async function postAlerts(env, ts, rows, events, tokens, { chainName = "A
     const token = a.token || tokens[a.pair];
     const offer = token ? await chordOffer(token, fetchImpl) : null;
     const m = compose(a, offer);
-    const r = await fetchImpl(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: m.text, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: m.markup }) })
-      .catch(e => ({ ok: false, status: String(e.message || e) }));
+    const r = await tg(m.text, m.markup);
     if (!r.ok) { console.log("telegram failed: " + r.status); retry(a); continue; }
     sent.push(`${a.pair} ${a.kind}`);
+    digestCount++;
     if (a.kind === "gap" || a.kind === "thin") lastSent[`${a.pair}:${a.kind}`] = ts;
+  }
+  // Daily digest: the first run at or after DIGEST_HOUR local time, once per local day.
+  const clock = localClock(ts);
+  if (clock.hour >= DIGEST_HOUR && digestDay !== clock.day) {
+    const d = composeDigest(rows, clock.day, digestCount, chainName);
+    const r = await tg(d.text, d.markup);
+    if (r.ok) { sent.push("daily digest"); digestDay = clock.day; digestCount = 0; }
+    else console.log("telegram digest failed: " + r.status);
   }
   const up = env.DB.prepare(`INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`);
   const stmts = Object.entries(states).map(([k, v]) => up.bind("alertst:" + k, v))
-    .concat(Object.entries(lastSent).map(([k, v]) => up.bind("alertts:" + k, String(v))));
+    .concat(Object.entries(lastSent).map(([k, v]) => up.bind("alertts:" + k, String(v))))
+    .concat([up.bind("alertdg:day", digestDay), up.bind("alertdg:n", String(digestCount))]);
   if (stmts.length) await env.DB.batch(stmts);
   return sent;
 }
