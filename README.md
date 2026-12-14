@@ -121,6 +121,11 @@ that is always thin doesn't post every 5 minutes. At most 3 posts per run. Each 
 **Post on X** button with the post pre-filled (you review and send it yourself; nothing is posted to X automatically),
 and, only when Chord OTC has an open fillable offer in that token, the offer.
 
+Once a day (the first run at or after 09:00 Bangkok time) it also posts a **daily digest**: one line per pair (in line,
+a small gap under the alert line, or a gap; plus thin liquidity), empty pools named as such, and how many alerts went
+out in the last 24 hours. A quiet channel still shows it's working. The hour and time zone are `DIGEST_HOUR` and
+`DIGEST_TZ` in `src/alerts.js`.
+
 To turn it on, create a bot with @BotFather, add it to your channel as an admin that can post, then from `worker/`:
 
 ```bash
