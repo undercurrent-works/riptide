@@ -121,3 +121,16 @@ test("postAlerts: the digest goes out once a day, at or after 09:00, and resets 
   assert.deepEqual(await postAlerts(env, at(15, 9, 0), calm, [], {}, { fetchImpl }), ["daily digest"]);
   assert.match(sent[1], /No alerts in the last 24 hours/);
 });
+
+test("compose: thin alerts give the real prices, and every X post ends with the Arc tags", () => {
+  const m = compose({ kind: "thin", pair: "EURC", value: 1.18, o: { buy10: 1.077781, buy1000: 2.353019 } }, null);
+  assert.match(m.text, /A \$10 buy pays ~1\.08 USDC per EURC; a \$1,000 buy would pay ~2\.35\./);
+  assert.match(m.x, /EURC on Arc: liquidity is very thin right now\. A \$10 buy pays ~1\.08 USDC per EURC; a \$1,000 buy would pay ~2\.35\./);
+  assert.match(m.x, /fixed-price OTC swap beats a thin pool/);
+  assert.ok(m.x.trimEnd().endsWith("@arc @BuildOnCircle #Stablecoins #OnchainFX"));
+  const g = compose({ kind: "gap", pair: "WETH", value: 0.04, o: { cheaper: false, ref: "binance", vsPools: false } }, null);
+  assert.ok(g.x.endsWith("@arc @BuildOnCircle #Stablecoins #OnchainFX"));
+  assert.doesNotMatch(m.x + g.x, /\$EURC|\$WETH|#bdag|@1Bdag/);
+  const big = compose({ kind: "thin", pair: "cirBTC", value: 0.08, o: { buy10: 95412.3, buy1000: 103044 } }, null);
+  assert.match(big.x, /~95,400 USDC per cirBTC; a \$1,000 buy would pay ~103,000/);
+});
