@@ -19,6 +19,10 @@ export const DASHBOARD = "https://chordotc.com/riptide/";
 export const CHORD_MCP = "https://mcp.chordotc.com/mcp";
 
 const pct = (x, d = 1) => (Math.abs(x) * 100).toFixed(d) + "%";
+// A price per token in USDC, to 3 significant figures: 1.08, 2.35, 95,400.
+const px = v => Number(v).toLocaleString("en-US", { maximumSignificantDigits: 3 });
+// Every pre-filled X post ends with the Arc tags (no cashtags: X attaches the wrong token's chart).
+export const X_TAGS = "@arc @BuildOnCircle #Stablecoins #OnchainFX";
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Readings per pair from one run's rows: price gap and $1,000 price impact. Watch-only and paused pairs are skipped.
@@ -111,10 +115,13 @@ export function compose(a, offer) {
   } else if (a.kind === "thin") {
     head = `💧 Thin liquidity: ${sym} on Arc`;
     const big = a.value >= 1; // 100%+: the pool can barely take $1,000
-    line = big ? `A $1,000 buy of ${sym} on Arc would cost more than double the price of a $10 buy: the pool can barely take it.`
-      : `A $1,000 buy of ${sym} on Arc pays ${pct(a.value)} more per token than a $10 buy.`;
-    x = big ? `💧 ${sym} on Arc: liquidity is so thin a $1,000 buy would more than double the price right now.`
-      : `💧 ${sym} on Arc: a $1,000 buy moves the price ${pct(a.value)} right now.`;
+    const p10 = a.o && a.o.buy10, p1k = a.o && a.o.buy1000;
+    const prices = p10 && p1k ? ` A $10 buy pays ~${px(p10)} USDC per ${sym}; a $1,000 buy would pay ~${px(p1k)}.` : "";
+    line = big ? `A $1,000 buy of ${sym} on Arc would cost more than double the price of a $10 buy: the pool can barely take it.${prices}`
+      : `A $1,000 buy of ${sym} on Arc pays ${pct(a.value)} more per token than a $10 buy.${prices}`;
+    x = big ? `💧 ${sym} on Arc: liquidity is very thin right now.${prices || " A $1,000 buy would more than double the price."}`
+      : `💧 ${sym} on Arc: a $1,000 buy moves the price ${pct(a.value)} right now.${prices}`;
+    x += `\n\nFor size, a fixed-price OTC swap beats a thin pool.`;
   } else {
     const what = a.kind === "pool_empty" ? "the pool was emptied" : a.kind === "liquidity_drop" ? `liquidity fell ${pct(a.value, 0)}` : `the price fell ${pct(a.value, 0)}`;
     head = `🚨 ${sym} on Arc: ${what}`;
@@ -126,7 +133,7 @@ export function compose(a, offer) {
     text += `\n\nChord OTC has an open fixed-price ${esc(sym)} offer: ${esc(offer.gives)} for ${esc(offer.wants)}, filled in one transaction with no slippage.`;
     x += ` Fixed-price ${sym} offer open on Chord OTC: ${offer.link}`;
   }
-  x += `\n\nLive data: ${DASHBOARD}`;
+  x += `\n\nLive data: ${DASHBOARD}\n\n${X_TAGS}`;
   const buttons = [{ text: "📈 Riptide", url: DASHBOARD }, { text: "𝕏 Post on X", url: "https://x.com/intent/post?text=" + encodeURIComponent(x) }];
   if (offer) buttons.splice(1, 0, { text: "🤝 Chord offer", url: offer.link });
   return { text, x, markup: { inline_keyboard: [buttons] } };
