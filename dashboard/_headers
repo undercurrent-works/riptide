@@ -1,0 +1,4 @@
+# Clickjacking protection (20 Dec 2026): other sites cannot put these pages in a frame, so nobody can hide our buttons under their own page.
+/*
+  Content-Security-Policy: frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
