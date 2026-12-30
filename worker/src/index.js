@@ -15,7 +15,7 @@
 import { ensureSchema, checkPools, pausedPairs, WATCH, PAUSE_MIN, PRICE_DROP, LIQ_DROP } from "./rug.js";
 import { ensureFazeSchema, scanFaze, graduatedWatch } from "./faze.js";
 import { postAlerts } from "./alerts.js";
-import { CHAIN, NATIVE, USDC, USDC_DEC, QUOTER, QUOTER_V4, SIZES, GAS_UNITS, COINBASE_FEE, RETENTION_DAYS, PAIRS, VENUE_PAIRS, FAZE } from "./config.js";
+import { CHAIN, NATIVE, USDC, USDC_DEC, QUOTER, QUOTER_V4, SIZES, GAS_UNITS, COINBASE_FEE, RETENTION_DAYS, PAIRS, VENUE_PAIRS, FAZE, ROUTER, swapLink } from "./config.js";
 
 export { PAIRS, VENUE_PAIRS };
 // Pairs that are logged and shown but can never count as a trade (see watchOnly in config.js).
@@ -128,6 +128,23 @@ async function nativeUsd() {
 export const venueOf = p => p.venue || { kind: "v3", fee: p.poolFee };
 const ethCall = c => ({ method: "eth_call", params: [{ to: c.to, data: c.data }, "latest"] });
 
+// Best route: what `amountIn` of one token returns in another through the chain's exchanges, with no fee of ours.
+// The address is a burn address: a quote needs one, and nothing is ever signed or sent.
+export async function routeQuote(from, to, amountIn) {
+  const q = new URLSearchParams({ chain_id: CHAIN.chainId, from, target: to, amount: String(amountIn), executor: "0x000000000000000000000000000000000000dEaD", by_amount_in: "true", slippage_bps: "50", deadline_secs: "120" });
+  let why = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await sleep(1200);
+    try {
+      const r = await fetch(`${ROUTER}?${q}`, { signal: AbortSignal.timeout(8000) }), j = await r.json(), d = j && j.data;
+      // The whole amount must be used: a part fill would look like a better price than it is.
+      if (j.code === 200 && d && d.amount_in === String(amountIn) && /^[1-9]\d*$/.test(d.expect_amount_out)) return { out: BigInt(d.expect_amount_out), gas: Number(d.gas) || 0 };
+      why = String((j && j.msg) || "http " + r.status);
+    } catch (e) { why = String(e.message || e); }
+  }
+  throw new Error("no route: " + why.slice(0, 80));
+}
+
 export async function sample(env = {}) {
   const ts = Math.floor(Date.now() / 1000);
   const refs = [];
@@ -137,7 +154,7 @@ export async function sample(env = {}) {
   const calls = [{ method: "eth_gasPrice", params: [] }];
   const plan = [];
   PAIRS.forEach((p, i) => {
-    const ref = refs[i]; if (ref.error) return;
+    const ref = refs[i]; if (ref.error || p.route) return;
     const mid = (ref.bid + ref.ask) / 2;
     for (const usd of SIZES) {
       plan.push({ i, usd, dir: "buy", idx: calls.length });   // USDC -> token on Arc
@@ -151,7 +168,7 @@ export async function sample(env = {}) {
   const { out: res, lastErr } = await rpcBatch(calls, endpoints);
   const arcError = lastErr ? TAG + lastErr.slice(0, 120) : null;
   const gasPrice = res[0] ? BigInt(res[0]) : 20000000000n;
-  const gasUsd = Number(GAS_UNITS * gasPrice) / 10 ** CHAIN.nativeDecimals * await nativeUsd();
+  const unitUsd = Number(gasPrice) / 10 ** CHAIN.nativeDecimals * await nativeUsd(), gasUsd = Number(GAS_UNITS) * unitUsd;
 
   const rows = [];
   for (const [i, p] of PAIRS.entries()) {
@@ -161,18 +178,28 @@ export async function sample(env = {}) {
         arc_buy: null, arc_sell: null, gross_a: null, gross_b: null, net_a: null, net_b: null, net_best: null, would_trade: 0,
         cex_fee: ref.fee ?? p.cexFee, gas_usd: gasUsd, error: ref.error || null };
       if (!row.error) {
-        const b = plan.find(x => x.i === i && x.usd === usd && x.dir === "buy");
-        const s = plan.find(x => x.i === i && x.usd === usd && x.dir === "sell");
-        const outTok = res[b.idx] && res[b.idx].length >= 66 ? fromUnits(BigInt(res[b.idx].slice(0, 66)), p.dec) : 0;
-        const outUsd = res[s.idx] && res[s.idx].length >= 66 ? fromUnits(BigInt(res[s.idx].slice(0, 66)), qdecOf(venueOf(p))) : 0;
-        if (outTok > 0) row.arc_buy = usd / outTok;          // USDC per token paid on Arc (includes pool fee and slippage)
-        if (outUsd > 0) row.arc_sell = outUsd / s.tokIn;     // USDC per token received on Arc
-        const costs = (ref.fee ?? p.cexFee) + gasUsd / usd;
+        let gas = gasUsd;
+        if (p.route) {
+          const tokIn = units(usd / ((ref.bid + ref.ask) / 2), p.dec);
+          try {
+            const [b, s] = await Promise.all([routeQuote(USDC, p.token, units(usd, USDC_DEC)), routeQuote(p.token, USDC, tokIn)]);
+            row.arc_buy = usd / fromUnits(b.out, p.dec); row.arc_sell = fromUnits(s.out, USDC_DEC) / fromUnits(tokIn, p.dec);
+            if (b.gas || s.gas) gas = row.gas_usd = Math.max(b.gas, s.gas) * unitUsd;
+          } catch (e) { row.error = TAG + String(e.message || e); }
+        } else {
+          const b = plan.find(x => x.i === i && x.usd === usd && x.dir === "buy");
+          const s = plan.find(x => x.i === i && x.usd === usd && x.dir === "sell");
+          const outTok = res[b.idx] && res[b.idx].length >= 66 ? fromUnits(BigInt(res[b.idx].slice(0, 66)), p.dec) : 0;
+          const outUsd = res[s.idx] && res[s.idx].length >= 66 ? fromUnits(BigInt(res[s.idx].slice(0, 66)), qdecOf(venueOf(p))) : 0;
+          if (outTok > 0) row.arc_buy = usd / outTok;          // USDC per token paid on Arc (includes pool fee and slippage)
+          if (outUsd > 0) row.arc_sell = outUsd / s.tokIn;     // USDC per token received on Arc
+        }
+        const costs = (ref.fee ?? p.cexFee) + gas / usd;
         if (row.arc_buy) { row.gross_a = ref.bid / row.arc_buy - 1; row.net_a = row.gross_a - costs; }   // buy Arc, sell exchange
         if (row.arc_sell) { row.gross_b = row.arc_sell / ref.ask - 1; row.net_b = row.gross_b - costs; } // buy exchange, sell Arc
         const nets = [row.net_a, row.net_b].filter(v => v !== null);
         if (nets.length) { row.net_best = Math.max(...nets); row.would_trade = row.net_best > 0 ? 1 : 0; }
-        if (!row.arc_buy && !row.arc_sell) row.error = arcError || "no " + CHAIN.name.toLowerCase() + " quote";
+        if (!row.arc_buy && !row.arc_sell) row.error ||= arcError || "no " + CHAIN.name.toLowerCase() + " quote";
       }
       rows.push(row);
     }
@@ -299,7 +326,7 @@ async function api(url, env) {
 
   if (p === "/api/latest") {
     const r = await cached("latest", 30, () => env.DB.prepare(`SELECT * FROM samples WHERE ts = (SELECT MAX(ts) FROM samples) ORDER BY pair, size`).all());
-    return json({ rows: r.results, pairs: PAIRS.map(({ id, ref, sym, cexFee, poolFee }) => ({ id, ref, sym, cexFee, poolFee })), watchOnly: [...WATCH_ONLY],
+    return json({ rows: r.results, pairs: PAIRS.map(({ id, ref, sym, cexFee, poolFee, route }) => ({ id, ref, sym, cexFee, poolFee, route: !!route })), swaps: Object.fromEntries(PAIRS.concat(VENUE_PAIRS).map(p => [p.id, swapLink(p.id)]).filter(x => x[1])), watchOnly: [...WATCH_ONLY],
       rugAlarm: { priceDrop: PRICE_DROP, liquidityDrop: LIQ_DROP, pauseMinutes: PAUSE_MIN },
       chain: { name: CHAIN.name, chainId: CHAIN.chainId, explorer: CHAIN.explorer || null }, faze: !!FAZE });
   }

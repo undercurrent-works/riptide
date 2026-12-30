@@ -1,5 +1,5 @@
 // Alert channel: posts notable moments on Arc to a Telegram channel, each with a one-tap "Post on X" button
-// (a pre-filled X post that Benji reviews and sends himself: nothing is ever posted to X automatically).
+// (a pre-filled X post that the owner reviews and sends by hand: nothing is ever posted to X automatically).
 //   - rug alarm events from rug.js (sudden price drop, liquidity pulled, pool emptied)
 //   - a sudden price gap: at $1,000 the Arc price moves >= GAP away from its reference (exchange or another pool)
 //   - thin liquidity: a $1,000 buy costs >= THIN more per token than a $10 buy
@@ -7,6 +7,7 @@
 // COOLDOWN per pair and kind, so a pool that is always thin doesn't post every 5 minutes.
 // Chord OTC is mentioned only when Chord has an open, fillable offer in that token right now.
 // Off unless TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set (npx wrangler secret put ...).
+import { SWAP, swapLink } from "./config.js";
 
 export const GAP = 0.03;
 export const THIN = 0.05;
@@ -97,7 +98,7 @@ export function composeDigest(rows, day, sentCount, chainName = "Arc") {
   const tail = sentCount === 0 ? "No alerts in the last 24 hours." : `${sentCount} alert${sentCount === 1 ? "" : "s"} in the last 24 hours.`;
   const text = `<b>🌊 Riptide daily: ${esc(chainName)} pools, ${esc(date)}</b>\n` + lines.map(esc).join("\n")
     + `\n\n${tail} Riptide checks every 5 minutes and posts here when a price gap, thin liquidity or a rug shows up.`;
-  return { text, markup: { inline_keyboard: [[{ text: "📈 Riptide", url: DASHBOARD }]] } };
+  return { text, markup: { inline_keyboard: [[{ text: "📈 Riptide", url: DASHBOARD }, ...(SWAP ? [{ text: "⇄ Swap on Arc", url: SWAP.url }] : [])]] } };
 }
 
 // Rug events (rug.js) become alerts too; they're already sudden by definition.
@@ -135,8 +136,11 @@ export function compose(a, offer) {
   }
   x += `\n\nLive data: ${DASHBOARD}\n\n${X_TAGS}`;
   const buttons = [{ text: "📈 Riptide", url: DASHBOARD }, { text: "𝕏 Post on X", url: "https://x.com/intent/post?text=" + encodeURIComponent(x) }];
+  // Only on price gaps: never under a rug alarm, and not where the market is too thin to trade well.
+  const swap = a.kind === "gap" && swapLink(a.pair);
+  if (swap) buttons.splice(1, 0, { text: `⇄ Swap ${sym}`, url: swap });
   if (offer) buttons.splice(1, 0, { text: "🤝 Chord offer", url: offer.link });
-  return { text, x, markup: { inline_keyboard: [buttons] } };
+  return { text, x, markup: { inline_keyboard: buttons.length > 3 ? [buttons.slice(0, 2), buttons.slice(2)] : [buttons] } }; // four in a row get cut off on phones
 }
 
 // The newest open, fillable Chord offer in this token, or null. Any failure means "no mention".
