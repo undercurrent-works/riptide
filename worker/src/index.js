@@ -124,6 +124,10 @@ async function nativeUsd() {
   } catch (_) { return 0; }
 }
 
+// The pool a pair is quoted in: its own venue (v3 or v4), or the Uniswap v3 USDC pool of its fee tier.
+export const venueOf = p => p.venue || { kind: "v3", fee: p.poolFee };
+const ethCall = c => ({ method: "eth_call", params: [{ to: c.to, data: c.data }, "latest"] });
+
 export async function sample(env = {}) {
   const ts = Math.floor(Date.now() / 1000);
   const refs = [];
@@ -137,9 +141,9 @@ export async function sample(env = {}) {
     const mid = (ref.bid + ref.ask) / 2;
     for (const usd of SIZES) {
       plan.push({ i, usd, dir: "buy", idx: calls.length });   // USDC -> token on Arc
-      calls.push({ method: "eth_call", params: [{ to: QUOTER, data: quoteCall(USDC, p.token, units(usd, USDC_DEC), p.poolFee) }, "latest"] });
+      calls.push(ethCall(venueCall(p, venueOf(p), true, units(usd, qdecOf(venueOf(p))))));
       plan.push({ i, usd, dir: "sell", idx: calls.length, tokIn: usd / mid }); // token -> USDC on Arc
-      calls.push({ method: "eth_call", params: [{ to: QUOTER, data: quoteCall(p.token, USDC, units(usd / mid, p.dec), p.poolFee) }, "latest"] });
+      calls.push(ethCall(venueCall(p, venueOf(p), false, units(usd / mid, p.dec))));
     }
   });
   // If the chain can't be reached, still log the minute with the reason instead of saving nothing.
@@ -160,7 +164,7 @@ export async function sample(env = {}) {
         const b = plan.find(x => x.i === i && x.usd === usd && x.dir === "buy");
         const s = plan.find(x => x.i === i && x.usd === usd && x.dir === "sell");
         const outTok = res[b.idx] && res[b.idx].length >= 66 ? fromUnits(BigInt(res[b.idx].slice(0, 66)), p.dec) : 0;
-        const outUsd = res[s.idx] && res[s.idx].length >= 66 ? fromUnits(BigInt(res[s.idx].slice(0, 66)), USDC_DEC) : 0;
+        const outUsd = res[s.idx] && res[s.idx].length >= 66 ? fromUnits(BigInt(res[s.idx].slice(0, 66)), qdecOf(venueOf(p))) : 0;
         if (outTok > 0) row.arc_buy = usd / outTok;          // USDC per token paid on Arc (includes pool fee and slippage)
         if (outUsd > 0) row.arc_sell = outUsd / s.tokIn;     // USDC per token received on Arc
         const costs = (ref.fee ?? p.cexFee) + gasUsd / usd;
@@ -181,7 +185,7 @@ export async function sample(env = {}) {
 
 // One quote in one venue: buy = USD in, token out; sell = token in, USD out. Returns the call, and the
 // decimals of the USD side so results can be read in dollars.
-function venueCall(p, v, buy, amountIn) {
+export function venueCall(p, v, buy, amountIn) {
   if (v.kind === "v3") return { to: QUOTER, data: buy ? quoteCall(USDC, p.token, amountIn, v.fee) : quoteCall(p.token, USDC, amountIn, v.fee), qdec: USDC_DEC };
   return { to: QUOTER_V4, data: quoteV4Call(p.token, v, buy, amountIn), qdec: v.qdec };
 }

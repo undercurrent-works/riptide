@@ -38,11 +38,32 @@ export const RETENTION_DAYS = 30;     // raw samples kept in D1
 // cexFee is the assumed taker fee per trade (fraction). Shown on the dashboard as an assumption.
 // ref: "binance" (sym like BTCUSDC; cb is the Coinbase fallback, since Binance blocks some Cloudflare regions)
 //   or "coinbase" (sym like EURC-USDC). poolFee is the Uniswap v3 fee tier (100 = 0.01%, 500, 3000, 10000).
-export const PAIRS = [
+const LISTED = [
   { id: "cirBTC", token: "0x171a4217b86a807a64eb94757db6849fb4bdbaa0", dec: 8,  poolFee: 100, ref: "binance",  sym: "BTCUSDC",   cexFee: 0.001, cb: "BTC-USD" },
   { id: "EURC",   token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6,  poolFee: 500, ref: "coinbase", sym: "EURC-USDC", cexFee: 0.006 },
   { id: "WETH",   token: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18, poolFee: 3000, ref: "binance", sym: "ETHUSDC",   cexFee: 0.001, cb: "ETH-USD" },
 ];
+
+// VAR (Variational's token), due on Arc on 20 January 2027. Everything stays off until `token` is filled in.
+// On launch day: take the token address from Variational's own docs (docs.variational.io/token/usdvar) and nowhere
+// else, find its deepest USDC pool, check it (scripts/check-pool.js for a v4 pool), then fill in:
+//   v3 pool: venue: { kind: "v3", fee: 3000 }, pool: "0x… (the pool's address)"
+//   v4 pool: venue: { kind: "v4", quote: USDC or NATIVE, qdec: 6 or 18, fee, tickSpacing, hooks }, pool: "0x… (pool id)"
+//   exchange: ref "binance" with sym like "VARUSDC", or "coinbase" with sym like "VAR-USD"; null if neither lists it
+//   (then it's only watched: price, liquidity and the rug alarm).
+export const VAR = { token: null, dec: 18, venue: null, pool: null, ref: null, sym: null, cexFee: 0.001 };
+export function varEntries(v) {
+  if (!v.token || !v.venue || !v.pool) return { pairs: [], watch: [] };
+  const { venue } = v, v3 = venue.kind === "v3";
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v.token)) throw new Error("VAR: token must be an address");
+  if (!(v3 ? /^0x[0-9a-fA-F]{40}$/ : /^0x[0-9a-fA-F]{64}$/).test(v.pool)) throw new Error(v3 ? "VAR: a v3 pool is an address" : "VAR: a v4 pool is a pool id (64 digits)");
+  return {
+    pairs: v.ref && v.sym ? [{ id: "VAR", token: v.token, dec: v.dec, poolFee: venue.fee, venue, ref: v.ref, sym: v.sym, cexFee: v.cexFee }] : [],
+    watch: [{ pair: "VAR", pool: v3 ? `v3 ${venue.fee / 10000}%` : "v4", kind: venue.kind, ...(v3 ? { address: v.pool } : { id: v.pool, quote: venue.quote, qdec: venue.qdec }), token: v.token, dec: v.dec, show: true }],
+  };
+}
+const forVar = varEntries(VAR);
+export const PAIRS = [...LISTED, ...forVar.pairs];
 
 // Same-chain pairs: the same token in two or more pools. Riptide buys in the "home" pool and sells the same tokens
 // in each other pool (and the reverse), using chained real quotes. For tokens with no exchange listing.
@@ -83,6 +104,7 @@ export const WATCH = [
   // show: listed in the dashboard's coin watch table.
   { pair: "ASTOCK", pool: "v4",        kind: "v4", id: "0x1bb5c22ae4560dc887164d96ebeaa756130948314ce132fee3c8d14e5b95758b", token: "0x4c9b47dbd5933aa4574b2c27f82419e4dbbd0222", dec: 18, show: true },
   { pair: "AF",     pool: "Faze pool", kind: "v4", id: "0x1c0523377296238f6a2fd25cb3b15f75e280eb330ad29f843b974eec264dfe31", token: "0x75d658f8101fbe6dc217fbba7e20a0312af5fa2e", dec: 18, quote: NATIVE, qdec: 18, faze: true },
+  ...forVar.watch,
 ];
 
 // Faze (faze.fun) launchpad watch, Arc only. Set to null on any other chain (or to turn it off):
