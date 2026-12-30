@@ -18,7 +18,7 @@
   --gold:#d9b45a; --gold-2:#ecd08a; --gold-ink:#1b1406; --gold-soft:rgba(217,180,90,.11);
   --metal:linear-gradient(135deg,#f3dc9a 0%,#d9b45a 38%,#b48a35 62%,#e6c97d 100%);
   --green:#57c094; --green-tint:rgba(87,192,148,.13); --red:#e07a6a; --red-tint:rgba(224,122,106,.12);
-  --l1:#e3c06a; --l2:#6aa8e0; --l3:#ee8a5c; --l4:#c48ae6; --l5:#57c094;
+  --l1:#e3c06a; --l2:#6aa8e0; --l3:#ee8a5c; --l4:#c48ae6; --l5:#57c094; --l6:#e6e9ea;
   --grid:#232624; --serif:"Cormorant Garamond",Georgia,serif;
   --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
 }
@@ -187,7 +187,7 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;color:var(--muted);font
 // Set this to the deployed Worker's address. ?api=https://... overrides it for testing.
 const DEFAULT_API = "https://riptide.benjiprojects1404.workers.dev";
 const API = (new URLSearchParams(location.search).get("api") || DEFAULT_API).replace(/\/$/, "");
-const COLORS = { cirBTC: "var(--l1)", EURC: "var(--l2)", WETH: "var(--l3)", ARGUS: "var(--l4)", FAZE: "var(--l5)" };
+const COLORS = { cirBTC: "var(--l1)", EURC: "var(--l2)", WETH: "var(--l3)", ARGUS: "var(--l4)", FAZE: "var(--l5)", VAR: "var(--l6)" };
 const $ = id => document.getElementById(id);
 const pct = (v, d = 2) => v == null ? "–" : (v * 100).toFixed(d) + "%";
 const sPct = v => v == null ? "–" : `<span class="${v > 0 ? "pos" : "neg"}">${v > 0 ? "+" : ""}${(v * 100).toFixed(2)}%</span>`;
