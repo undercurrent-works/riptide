@@ -29,6 +29,14 @@ export const QUOTER = "0x7dfd4f31be6814d2906bde155c3e1b146eac1468";     // v3 Qu
 export const QUOTER_V4 = "0x8dc178efb8111bb0973dd9d722ebeff267c98f94";  // v4 V4Quoter (null if the chain has no v4)
 export const STATE_VIEW = "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b"; // v4 StateView (null if the chain has no v4)
 
+// Best-route quotes, from the public API of Peach's aggregator on Arc (no key needed). Read only: Riptide reads the
+// amounts and ignores the transaction that comes with them. Set to null on a chain without one.
+export const ROUTER = "https://api.peach.ag/arc/router/allowance/swap";
+
+// Where the "Swap" links and buttons go, and for which pairs (a swap page for this chain). null: no such links.
+export const SWAP = { url: "https://chordotc.com/crescent/swap/", pairs: ["cirBTC", "EURC", "WETH", "ARGUS"] };
+export const swapLink = pair => (SWAP && SWAP.pairs.includes(pair) ? `${SWAP.url}?from=USDC&to=${pair}` : null);
+
 export const SIZES = [10, 1000];      // trade sizes in USD
 export const GAS_UNITS = 110000n;     // typical v3 single swap; read QuoterV2's gasEstimate on your chain
 export const COINBASE_FEE = 0.006;    // assumed Coinbase taker fee
@@ -38,10 +46,12 @@ export const RETENTION_DAYS = 30;     // raw samples kept in D1
 // cexFee is the assumed taker fee per trade (fraction). Shown on the dashboard as an assumption.
 // ref: "binance" (sym like BTCUSDC; cb is the Coinbase fallback, since Binance blocks some Cloudflare regions)
 //   or "coinbase" (sym like EURC-USDC). poolFee is the Uniswap v3 fee tier (100 = 0.01%, 500, 3000, 10000).
+// route: true asks for the best route across the chain's exchanges (ROUTER below) instead of one Uniswap pool. For
+// tokens whose money moves between exchanges: on 30 Dec 2026 every Uniswap v3 WETH pool on Arc was empty.
 const LISTED = [
   { id: "cirBTC", token: "0x171a4217b86a807a64eb94757db6849fb4bdbaa0", dec: 8,  poolFee: 100, ref: "binance",  sym: "BTCUSDC",   cexFee: 0.001, cb: "BTC-USD" },
-  { id: "EURC",   token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6,  poolFee: 500, ref: "coinbase", sym: "EURC-USDC", cexFee: 0.006 },
-  { id: "WETH",   token: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18, poolFee: 3000, ref: "binance", sym: "ETHUSDC",   cexFee: 0.001, cb: "ETH-USD" },
+  { id: "EURC",   token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6,  route: true, ref: "coinbase", sym: "EURC-USDC", cexFee: 0.006 },
+  { id: "WETH",   token: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18, route: true, ref: "binance", sym: "ETHUSDC",   cexFee: 0.001, cb: "ETH-USD" },
 ];
 
 // VAR (Variational's token), due on Arc on 20 January 2027. Everything stays off until `token` is filled in.
@@ -50,15 +60,18 @@ const LISTED = [
 //   v3 pool: venue: { kind: "v3", fee: 3000 }, pool: "0x… (the pool's address)"
 //   v4 pool: venue: { kind: "v4", quote: USDC or NATIVE, qdec: 6 or 18, fee, tickSpacing, hooks }, pool: "0x… (pool id)"
 //   exchange: ref "binance" with sym like "VARUSDC", or "coinbase" with sym like "VAR-USD"; null if neither lists it
-//   (then it's only watched: price, liquidity and the rug alarm).
+//   (then it's only watched: price, liquidity and the rug alarm). With an exchange but no single pool, the comparison
+//   uses the best route instead.
 export const VAR = { token: null, dec: 18, venue: null, pool: null, ref: null, sym: null, cexFee: 0.001 };
 export function varEntries(v) {
-  if (!v.token || !v.venue || !v.pool) return { pairs: [], watch: [] };
-  const { venue } = v, v3 = venue.kind === "v3";
+  if (!v.token) return { pairs: [], watch: [] };
   if (!/^0x[0-9a-fA-F]{40}$/.test(v.token)) throw new Error("VAR: token must be an address");
+  const base = { id: "VAR", token: v.token, dec: v.dec, ref: v.ref, sym: v.sym, cexFee: v.cexFee };
+  if (!v.venue || !v.pool) return { pairs: v.ref && v.sym ? [{ ...base, route: true }] : [], watch: [] };
+  const { venue } = v, v3 = venue.kind === "v3";
   if (!(v3 ? /^0x[0-9a-fA-F]{40}$/ : /^0x[0-9a-fA-F]{64}$/).test(v.pool)) throw new Error(v3 ? "VAR: a v3 pool is an address" : "VAR: a v4 pool is a pool id (64 digits)");
   return {
-    pairs: v.ref && v.sym ? [{ id: "VAR", token: v.token, dec: v.dec, poolFee: venue.fee, venue, ref: v.ref, sym: v.sym, cexFee: v.cexFee }] : [],
+    pairs: v.ref && v.sym ? [{ ...base, poolFee: venue.fee, venue }] : [],
     watch: [{ pair: "VAR", pool: v3 ? `v3 ${venue.fee / 10000}%` : "v4", kind: venue.kind, ...(v3 ? { address: v.pool } : { id: v.pool, quote: venue.quote, qdec: venue.qdec }), token: v.token, dec: v.dec, show: true }],
   };
 }
@@ -90,8 +103,10 @@ export const VENUE_PAIRS = [
 // noAlarm: true reads the pool for prices but never raises alarms (FAZE's pools, as FAZE is watch-only).
 export const WATCH = [
   { pair: "cirBTC", pool: "v3 0.01%", kind: "v3", address: "0x82916bee18fcef517b26c72d7cb5f13694e1db41", token: "0x171a4217b86a807a64eb94757db6849fb4bdbaa0", dec: 8 },
-  { pair: "EURC",   pool: "v3 0.05%", kind: "v3", address: "0x6fd5f2fb831940dcd61a98c5b3acb7d8c6f3bfc1", token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6 },
-  { pair: "WETH",   pool: "v3 0.3%",  kind: "v3", address: "0x964cff2cccb9059e83d507df348f070e5257a2e0", token: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18 },
+  // WETH and EURC: Aero's concentrated liquidity pools, read exactly like Uniswap v3 ones. The Uniswap pools watched
+  // before 30 Dec 2026 had emptied out.
+  { pair: "EURC",   pool: "Aero", kind: "v3", address: "0xbe080ac37ad1305dfcc9521f5e6f68cfdc41b7fa", token: "0xbef5f6d51cb62b58e6a8f77868681825c6fe21c1", dec: 6 },
+  { pair: "WETH",   pool: "Aero", kind: "v3", address: "0x6f302decb49fb30b2d2c609bdd16e04e7dd096fc", token: "0x128cc466b61f542da60c70e3aa11c10e19b84edb", dec: 18 },
   { pair: "ARGUS",  pool: "v3 1%",    kind: "v3", address: "0x6a3bacaa6493734c1ac221ebf42cf530a96c1e02", token: "0xece5ca8bf9220718e5727754026757512212cb3c", dec: 18 },
   { pair: "ARGUS",  pool: "v4 0.985%", kind: "v4", id: "0xb3f441e8871840ecfcb284e5cbb5b9c21a50e961e1c50109bdced25e429f00cc", token: "0xece5ca8bf9220718e5727754026757512212cb3c", dec: 18 },
   { pair: "ARGUS",  pool: "v4 4%",    kind: "v4", id: "0xebde8959fac1a0a1f837189e7f00f40566f4c1fc6efa3b3c987222222fd31455", token: "0xece5ca8bf9220718e5727754026757512212cb3c", dec: 18 },

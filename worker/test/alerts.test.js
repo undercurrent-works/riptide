@@ -52,6 +52,16 @@ test("compose: Chord is mentioned only with a live offer", () => {
   assert.match(m.text, /Chord OTC has an open fixed-price WETH offer: 1 WETH for 3,500 USDC/);
   assert.match(m.x, /Chord OTC: https:\/\/chordotc\.com\/#offer=7/);
   assert.equal(m.markup.inline_keyboard[0][1].text, "🤝 Chord offer");
+  assert.deepEqual(m.markup.inline_keyboard.map(r => r.length), [2, 2]);
+});
+
+test("compose: a Swap button on price gaps only, never under a rug alarm or a thin market", () => {
+  const texts = m => m.markup.inline_keyboard.flat().map(b => b.text);
+  const gap = p => compose({ kind: "gap", pair: p, value: 0.04, o: { cheaper: true, ref: "coinbase", vsPools: false } }, null);
+  assert.ok(texts(gap("WETH")).includes("⇄ Swap WETH"));
+  assert.match(gap("WETH").markup.inline_keyboard[0][1].url, /crescent\/swap\/\?from=USDC&to=WETH$/);
+  assert.ok(!texts(gap("FAZE")).some(t => /Swap/.test(t)), "not a token the swap page lists");
+  for (const a of [{ kind: "pool_empty", pair: "WETH", value: -1, pool: "Aero" }, { kind: "thin", pair: "WETH", value: 0.2 }]) assert.ok(!texts(compose(a, null)).some(t => /Swap/.test(t)));
 });
 
 test("chordOffer: picks a fillable public offer, and any failure means none", async () => {

@@ -91,7 +91,8 @@ Edit `worker/src/config.js` only:
 2. `USDC` / `USDC_DEC`: the stablecoin pairs are quoted against.
 3. `QUOTER` (Uniswap v3 QuoterV2), and if the chain has v4, `QUOTER_V4` and `STATE_VIEW`. Take these from
    Uniswap's deployment docs and check them on the chain's explorer.
-4. `PAIRS`: tokens to compare with an exchange (`ref`, `sym`, `cexFee`, v3 `poolFee`).
+4. `PAIRS`: tokens to compare with an exchange (`ref`, `sym`, `cexFee`, v3 `poolFee`). `route: true` uses the best route
+   from `ROUTER` (a quote API for this chain, or `null`) instead of one pool. `SWAP`: where "Swap" links go, or `null`.
 5. `VENUE_PAIRS`: tokens with no exchange listing, compared pool against pool (set to `[]` if none).
 6. `WATCH`: pools for the rug alarm (v3 by pool address, v4 by pool id).
 7. `FAZE`: set to `null` anywhere but Arc. The dashboard hides the launchpad sections automatically.
