@@ -146,7 +146,7 @@ async function get(p) { const r = await fetch(API + p); if (!r.ok) throw new Err
     }
     if (!fazeOn) { $("fazeCard").hidden = true; $("launchStat").hidden = true; }
     const now = Math.floor(Date.now() / 1000), from = Math.max(sum.since || now - 7 * 86400, now - 7 * 86400);
-    $("range").textContent = `${day(from)} to ${day(now)} (UTC). ${C}'s Uniswap pools against Binance and Coinbase, plus liquidity alarms${fazeOn ? " and Faze launches" : ""}.`;
+    $("range").textContent = `${day(from)} to ${day(now)} (UTC). Prices on ${C} against Binance and Coinbase, plus liquidity alarms${fazeOn ? " and Faze launches" : ""}.`;
     const rows = sum.rows || [];
     const checks = rows.reduce((a, r) => a + r.n, 0), hits = rows.reduce((a, r) => a + r.hits, 0), pnl = rows.reduce((a, r) => a + (r.paper_pnl || 0), 0);
     $("sChecks").textContent = fmtN(checks); $("sHits").textContent = fmtN(hits);
